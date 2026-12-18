@@ -409,6 +409,9 @@ class KVCacheConfigurator:
     pp_size: int
     pp_group: Any
     model: Any
+    # Back-reference to the owning ModelRunner: plugin KV-cache factories take
+    # the runner, not this configurator.
+    model_runner: Any
     model_config: ModelConfig
     server_args: ServerArgs
     kv_cache_dtype: torch.dtype
@@ -1864,6 +1867,25 @@ class KVCacheConfigurator:
             reject_out_of_tree_path(
                 current_platform, subsystem="the block-scaled (fp4 / mxfp8) KV pool"
             )
+
+        from sglang.srt.plugins import kv_cache as _plugin_kv
+
+        plugin_dtype = get_model().kv_cache_dtype
+        if _plugin_kv.is_registered(plugin_dtype):
+            # ModelRunner.max_total_num_tokens is only assigned after configure()
+            # returns; the plugin factory runs inside configure() and reads it
+            # off the runner, so surface the computed size now.
+            self.model_runner.max_total_num_tokens = sizes.max_total_num_tokens
+            if self.is_hybrid_swa:
+                # A hybrid sliding-window model gets one pool per attention
+                # kind: the factory sizes each from its own token count.
+                self.model_runner.full_max_total_num_tokens = (
+                    sizes.full_max_total_num_tokens
+                )
+                self.model_runner.swa_max_total_num_tokens = (
+                    sizes.swa_max_total_num_tokens
+                )
+            return _plugin_kv.build_pool(plugin_dtype, self.model_runner)
 
         if is_compressed_kv_model:
             reject_out_of_tree_path(
@@ -3694,6 +3716,8 @@ class KVCacheConfigurator:
         )
         if replayssm_active:
             record_len = get_exec().mamba.linear_replayssm_cache_len
+            if self.hybrid_kda_config is None:
+                record_len = max_speculative_num_draft_tokens() or record_len
             replayssm_ring_per_req = (
                 config.mamba2_cache_params.replayssm_ring_bytes_per_req(
                     record_len=record_len
@@ -3711,6 +3735,18 @@ class KVCacheConfigurator:
             max_running_requests=get_schedule().max_running_requests,
             attn_dp_size=self.attn_dp_size,
         )
+        if replayssm_active and self.hybrid_kda_config is None:
+            replay_req_slots = (
+                max(1, get_schedule().max_running_requests // self.attn_dp_size) + 1
+            )
+            replayssm_fixed_bytes += replayssm_ring_per_req
+            if pp_layer_scale:
+                replayssm_fixed_bytes += (
+                    config.mamba2_cache_params.replayssm_shared_snapshot_bytes_per_req(
+                        record_len=record_len
+                    )
+                    * replay_req_slots
+                )
         extra_per_slot = replayssm_ring_per_slot + int(
             self.extra_mamba_cache_bytes_per_req * pp_layer_scale
         )

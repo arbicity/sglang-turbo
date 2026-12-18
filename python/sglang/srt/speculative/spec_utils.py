@@ -1225,6 +1225,7 @@ def commit_mamba_states_after_verify(
     draft_token_num: int,
     prepared_step_indices: Optional[Tuple[torch.Tensor, Optional[torch.Tensor]]] = None,
     state_slots: Optional[ForwardStateSlots] = None,
+    native_replay_shape: Optional[Tuple[int, int]] = None,
 ) -> None:
     """Commit accepted per-step mamba states into the persistent caches.
 
@@ -1321,14 +1322,15 @@ def commit_mamba_states_after_verify(
         and mamba_pool.replayssm_spec_fold
         and not mamba_pool.replayssm_is_kda
     ):
-        from sglang.kernels.ops.attention.linear.gdn_replayssm_spec_fold import (
-            commit_gdn_replayssm_fold_after_verify,
+        from sglang.kernels.ops.attention.linear.gdn_replayssm_native import (
+            commit_native_after_verify,
         )
 
-        spec_state = mamba_pool.get_speculative_mamba2_params_all_layers()
-        commit_gdn_replayssm_fold_after_verify(
-            spec_state=spec_state,
+        commit_native_after_verify(
+            pool=mamba_pool,
             state_batch_indices=replay_state_indices,
+            record_indices=batch.req_pool_indices[:bs],
+            replay_shape=native_replay_shape,
             accept_lens=accept_lens,
             last_correct_step_indices=last_correct_step_indices,
             mamba_track_indices=replay_track_indices,
