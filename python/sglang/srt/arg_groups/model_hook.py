@@ -51,6 +51,19 @@ from sglang.srt.utils.device import is_mps
 
 logger = logging.getLogger(__name__)
 
+# Module-level allowlist for GptOssForCausalLM so out-of-tree attention backend
+# plugins can register themselves without patching handle_model_specific_adjustments.
+GPT_OSS_SUPPORTED_ATTENTION_BACKENDS: list[str] = [
+    "triton",
+    "trtllm_mha",
+    "fa3",
+    "fa4",
+    "ascend",
+    "intel_amx",
+    "intel_xpu",
+    "aiter",
+]
+
 
 def _validate_dsa_tbo_index_sharing(server_args: Any, hf_config: Any) -> None:
     cfg = resolving_view(server_args)
@@ -543,23 +556,7 @@ def handle_model_specific_adjustments(server_args: Any):
         # unset here.  Plain macOS stays on the list -- torch_native has
         # neither sliding window nor attention sinks.
         if not (is_mps() and use_mlx()):
-            supported_backends = [
-                "triton",
-                "trtllm_mha",
-                "fa3",
-                "fa4",
-                "ascend",
-                "intel_amx",
-                "intel_xpu",
-                "aiter",
-            ]
-            # Seam: a plugin-registered backend declares its own sliding
-            # window and attention-sink support.
-            from sglang.srt.layers.attention.attention_registry import (
-                PLUGIN_ATTENTION_BACKENDS,
-            )
-
-            supported_backends += sorted(PLUGIN_ATTENTION_BACKENDS)
+            supported_backends = GPT_OSS_SUPPORTED_ATTENTION_BACKENDS
             prefill_attn_backend, decode_attn_backend = attention_backends_of(
                 resolved_view(server_args)
             )
@@ -646,15 +643,6 @@ def handle_model_specific_adjustments(server_args: Any):
             resolved_view(server_args)
         )
         accepted_backends = gemma4_attention_backends()
-        # Seam: a plugin-registered backend declares its own sliding window
-        # and KV-sharing support.
-        from sglang.srt.layers.attention.attention_registry import (
-            PLUGIN_ATTENTION_BACKENDS,
-        )
-
-        accepted_backends = tuple(accepted_backends) + tuple(
-            sorted(PLUGIN_ATTENTION_BACKENDS)
-        )
         assert (
             prefill_backend in accepted_backends and decode_backend in accepted_backends
         ), (
