@@ -3694,8 +3694,6 @@ class KVCacheConfigurator:
         )
         if replayssm_active:
             record_len = get_exec().mamba.linear_replayssm_cache_len
-            if self.hybrid_kda_config is None:
-                record_len = max_speculative_num_draft_tokens() or record_len
             replayssm_ring_per_req = (
                 config.mamba2_cache_params.replayssm_ring_bytes_per_req(
                     record_len=record_len
@@ -3713,18 +3711,6 @@ class KVCacheConfigurator:
             max_running_requests=get_schedule().max_running_requests,
             attn_dp_size=self.attn_dp_size,
         )
-        if replayssm_active and self.hybrid_kda_config is None:
-            replay_req_slots = (
-                max(1, get_schedule().max_running_requests // self.attn_dp_size) + 1
-            )
-            replayssm_fixed_bytes += replayssm_ring_per_req
-            if pp_layer_scale:
-                replayssm_fixed_bytes += (
-                    config.mamba2_cache_params.replayssm_shared_snapshot_bytes_per_req(
-                        record_len=record_len
-                    )
-                    * replay_req_slots
-                )
         extra_per_slot = replayssm_ring_per_slot + int(
             self.extra_mamba_cache_bytes_per_req * pp_layer_scale
         )
